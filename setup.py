@@ -2153,6 +2153,15 @@ class PyBuildExt(build_ext):
                              sources=['_ctypes/_ctypes_test.c'])
         self.extensions.extend([ext, ext_test])
 
+        if sysconfig.get_config_var('HAVE_LIBDL'):
+            # for dlopen, see bpo-32647
+            ext.libraries.append('dl')
+
+        # the bundled libffi (configure_ctypes) brings its own headers; the
+        # system's ffi.h and libffi must not be mixed into it
+        if not self.use_system_libffi:
+            return
+
         ffi_inc = sysconfig.get_config_var("LIBFFI_INCLUDEDIR")
         ffi_lib = None
 
@@ -2200,10 +2209,6 @@ class PyBuildExt(build_ext):
 
         if ffi_lib:
             ext.libraries.append(ffi_lib)
-
-        if sysconfig.get_config_var('HAVE_LIBDL'):
-            # for dlopen, see bpo-32647
-            ext.libraries.append('dl')
 
     def _detect_nis(self, inc_dirs, lib_dirs):
         if host_platform in {'win32', 'cygwin', 'qnx6'}:
