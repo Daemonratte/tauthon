@@ -1710,6 +1710,12 @@ typedef struct _ffi_type
 } ffi_type;
 */
 
+/* libffi defines the ffi_type_* symbols (types.c) for over a decade, and
+   statically linked, as the bundled one is, its definitions clash with
+   these (as in CPython since bpo-45898). Only Windows' libffi_msvc is
+   built here without its types.c. */
+#ifdef MS_WIN32
+
 /* align and size are bogus for void, but they must not be zero */
 ffi_type ffi_type_void = { 1, 1, FFI_TYPE_VOID };
 
@@ -1736,5 +1742,7 @@ ffi_type ffi_type_longdouble = { sizeof(long double), LONGDOUBLE_ALIGN,
                                  FFI_TYPE_LONGDOUBLE };
 
 ffi_type ffi_type_pointer = { sizeof(void *), VOID_P_ALIGN, FFI_TYPE_POINTER };
+
+#endif /* MS_WIN32 */
 
 /*---------------- EOF ----------------*/
