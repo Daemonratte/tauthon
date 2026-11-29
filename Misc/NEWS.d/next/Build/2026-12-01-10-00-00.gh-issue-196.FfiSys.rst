@@ -1,0 +1,2 @@
+A build with the bundled libffi no longer adds the system's ``ffi.h`` and
+``-lffi``, which mixed the two libffis in ``_ctypes``.
