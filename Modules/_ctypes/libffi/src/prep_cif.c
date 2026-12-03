@@ -1,6 +1,7 @@
 /* -----------------------------------------------------------------------
-   prep_cif.c - Copyright (c) 2011, 2012  Anthony Green
+   prep_cif.c - Copyright (c) 2011, 2012, 2021, 2025, 2026  Anthony Green
                 Copyright (c) 1996, 1998, 2007  Red Hat, Inc.
+                Copyright (c) 2022 Oracle and/or its affiliates.
 
    Permission is hereby granted, free of charge, to any person obtaining
    a copy of this software and associated documentation files (the
@@ -29,17 +30,89 @@
 
 /* Round up to FFI_SIZEOF_ARG. */
 
-#define STACK_ARG_SIZE(x) ALIGN(x, FFI_SIZEOF_ARG)
+#define STACK_ARG_SIZE(x) FFI_ALIGN(x, FFI_SIZEOF_ARG)
+
+/* Compute the machine-independent layout of a vector (SIMD) type.
+
+   A vector is described exactly like a struct -- arg->elements is a
+   NULL-terminated array of pointers -- but every element must point to the
+   SAME fundamental scalar type, and the count is the number of lanes.  The
+   caller leaves arg->size and arg->alignment as zero; libffi derives them:
+
+     size      = lane_size * lane_count, rounded UP to the next power of two
+                 (matching Clang's ext_vector_type storage, e.g. 3 x float
+                 -> 16; GCC's vector_size already requires power-of-two totals
+                 so the rule is identical there);
+     alignment = min(size, 16).
+
+   Only float, double and the fixed-width integer scalars (UINT8..SINT64) are
+   valid lane types.  Anything else -- a heterogeneous element list, an
+   aggregate lane, long double, or a zero-length vector -- is FFI_BAD_TYPEDEF. */
+
+static ffi_status
+initialize_vector (ffi_type *arg)
+{
+  ffi_type **ptr = arg->elements;
+  ffi_type *elem;
+  size_t count = 0;
+  size_t total, p2;
+
+  if (UNLIKELY (ptr == NULL || *ptr == NULL))
+    return FFI_BAD_TYPEDEF;
+
+  elem = *ptr;
+  switch (elem->type)
+    {
+    case FFI_TYPE_FLOAT:
+    case FFI_TYPE_DOUBLE:
+    case FFI_TYPE_UINT8:
+    case FFI_TYPE_SINT8:
+    case FFI_TYPE_UINT16:
+    case FFI_TYPE_SINT16:
+    case FFI_TYPE_UINT32:
+    case FFI_TYPE_SINT32:
+    case FFI_TYPE_UINT64:
+    case FFI_TYPE_SINT64:
+      break;
+    default:
+      return FFI_BAD_TYPEDEF;
+    }
+
+  /* Every lane must be the identical scalar type.  */
+  for (; *ptr != NULL; ptr++)
+    {
+      if ((*ptr)->type != elem->type || (*ptr)->size != elem->size)
+	return FFI_BAD_TYPEDEF;
+      count++;
+    }
+
+  if (UNLIKELY (count < 1 || elem->size == 0
+		|| elem->size > FFI_MAX_TYPE_SIZE / count))
+    return FFI_BAD_TYPEDEF;
+
+  total = elem->size * count;
+  for (p2 = 1; p2 < total; p2 <<= 1)
+    ;
+  if (UNLIKELY (p2 > FFI_MAX_TYPE_SIZE))
+    return FFI_BAD_TYPEDEF;
+
+  arg->size = p2;
+  arg->alignment = p2 < 16 ? p2 : 16;
+  return FFI_OK;
+}
 
 /* Perform machine independent initialization of aggregate type
    specifications. */
 
-static ffi_status initialize_aggregate(ffi_type *arg)
+static ffi_status initialize_aggregate(ffi_type *arg, size_t *offsets)
 {
   ffi_type **ptr;
 
   if (UNLIKELY(arg == NULL || arg->elements == NULL))
     return FFI_BAD_TYPEDEF;
+
+  if (arg->type == FFI_TYPE_VECTOR)
+    return initialize_vector (arg);
 
   arg->size = 0;
   arg->alignment = 0;
@@ -52,13 +125,22 @@ static ffi_status initialize_aggregate(ffi_type *arg)
   while ((*ptr) != NULL)
     {
       if (UNLIKELY(((*ptr)->size == 0)
-		    && (initialize_aggregate((*ptr)) != FFI_OK)))
+		    && (initialize_aggregate((*ptr), NULL) != FFI_OK)))
 	return FFI_BAD_TYPEDEF;
 
       /* Perform a sanity check on the argument type */
       FFI_ASSERT_VALID_TYPE(*ptr);
 
-      arg->size = ALIGN(arg->size, (*ptr)->alignment);
+      arg->size = FFI_ALIGN(arg->size, (*ptr)->alignment);
+
+      /* Reject a type too large to exist rather than letting the sum
+	 wrap or handing the call code a size it cannot allocate.  */
+      if (UNLIKELY((*ptr)->size > FFI_MAX_TYPE_SIZE
+		   || arg->size > FFI_MAX_TYPE_SIZE - (*ptr)->size))
+	return FFI_BAD_TYPEDEF;
+
+      if (offsets)
+	*offsets++ = arg->size;
       arg->size += (*ptr)->size;
 
       arg->alignment = (arg->alignment > (*ptr)->alignment) ?
@@ -74,7 +156,7 @@ static ffi_status initialize_aggregate(ffi_type *arg)
      struct A { long a; char b; }; struct B { struct A x; char y; };
      should find y at an offset of 2*sizeof(long) and result in a
      total size of 3*sizeof(long).  */
-  arg->size = ALIGN (arg->size, arg->alignment);
+  arg->size = FFI_ALIGN (arg->size, arg->alignment);
 
   /* On some targets, the ABI defines that structures have an additional
      alignment beyond the "natural" one based on their elements.  */
@@ -83,10 +165,32 @@ static ffi_status initialize_aggregate(ffi_type *arg)
     arg->alignment = FFI_AGGREGATE_ALIGNMENT;
 #endif
 
-  if (arg->size == 0)
+  if (arg->size == 0 || arg->size > FFI_MAX_TYPE_SIZE)
     return FFI_BAD_TYPEDEF;
   else
     return FFI_OK;
+}
+
+/* Recursively test whether TY is, or contains, a vector (SIMD) type.  Ports
+   that do not define FFI_TARGET_HAS_VECTOR_TYPE cannot marshal vectors, so
+   ffi_prep_cif_core rejects any signature that mentions one (directly or
+   nested inside a struct) with FFI_BAD_TYPEDEF rather than aborting.  Ports
+   that define it but also build a backend without vector support (x86-64's
+   ffiw64.c) call this from that backend's ffi_prep_cif_machdep.  */
+int FFI_HIDDEN
+ffi_type_contains_vector (ffi_type *ty)
+{
+  ffi_type **p;
+
+  if (ty == NULL)
+    return 0;
+  if (ty->type == FFI_TYPE_VECTOR)
+    return 1;
+  if (ty->type == FFI_TYPE_STRUCT && ty->elements != NULL)
+    for (p = ty->elements; *p != NULL; p++)
+      if (ffi_type_contains_vector (*p))
+	return 1;
+  return 0;
 }
 
 #ifndef __CRIS__
@@ -111,6 +215,7 @@ ffi_status FFI_HIDDEN ffi_prep_cif_core(ffi_cif *cif, ffi_abi abi,
 			     ffi_type *rtype, ffi_type **atypes)
 {
   unsigned bytes = 0;
+  size_t arg_bytes = 0;
   unsigned int i;
   ffi_type **ptr;
 
@@ -126,34 +231,50 @@ ffi_status FFI_HIDDEN ffi_prep_cif_core(ffi_cif *cif, ffi_abi abi,
   cif->nargs = ntotalargs;
   cif->rtype = rtype;
 
-  cif->flags = 0;
+  if (ntotalargs > FFI_MAX_NARGS)
+    return FFI_BAD_TYPEDEF;
 
+#ifndef FFI_TARGET_HAS_VECTOR_TYPE
+  /* Vector (SIMD) types are only marshalled on ports that opt in.  */
+  if (ffi_type_contains_vector (rtype))
+    return FFI_BAD_TYPEDEF;
+  for (i = 0; i < ntotalargs; i++)
+    if (ffi_type_contains_vector (atypes[i]))
+      return FFI_BAD_TYPEDEF;
+#endif
+
+  cif->flags = 0;
+#if (defined(_M_ARM64) || defined(__aarch64__)) && defined(_WIN32)
+  cif->is_variadic = isvariadic;
+#endif
 #if HAVE_LONG_DOUBLE_VARIANT
   ffi_prep_types (abi);
 #endif
 
   /* Initialize the return type if necessary */
-  if ((cif->rtype->size == 0) && (initialize_aggregate(cif->rtype) != FFI_OK))
+  if ((cif->rtype->size == 0)
+      && (initialize_aggregate(cif->rtype, NULL) != FFI_OK))
     return FFI_BAD_TYPEDEF;
 
+#ifndef FFI_TARGET_HAS_COMPLEX_TYPE
+  if (rtype->type == FFI_TYPE_COMPLEX)
+    abort();
+#endif
   /* Perform a sanity check on the return type */
   FFI_ASSERT_VALID_TYPE(cif->rtype);
+  if (cif->rtype->size > FFI_MAX_ARG_BYTES)
+    return FFI_BAD_TYPEDEF;
 
   /* x86, x86-64 and s390 stack space allocation is handled in prep_machdep. */
-#if !defined M68K && !defined X86_ANY && !defined S390 && !defined PA
+#if !defined FFI_TARGET_SPECIFIC_STACK_SPACE_ALLOCATION
   /* Make space for the return structure pointer */
-  if (cif->rtype->type == FFI_TYPE_STRUCT
-#ifdef SPARC
-      && (cif->abi != FFI_V9 || cif->rtype->size > 32)
-#endif
+  if ((cif->rtype->type == FFI_TYPE_STRUCT
+       || cif->rtype->type == FFI_TYPE_VECTOR)
 #ifdef TILE
       && (cif->rtype->size > 10 * FFI_SIZEOF_ARG)
 #endif
 #ifdef XTENSA
       && (cif->rtype->size > 16)
-#endif
-#ifdef NIOS2
-      && (cif->rtype->size > 8)
 #endif
      )
     bytes = STACK_ARG_SIZE(sizeof(void*));
@@ -163,26 +284,29 @@ ffi_status FFI_HIDDEN ffi_prep_cif_core(ffi_cif *cif, ffi_abi abi,
     {
 
       /* Initialize any uninitialized aggregate type definitions */
-      if (((*ptr)->size == 0) && (initialize_aggregate((*ptr)) != FFI_OK))
+      if (((*ptr)->size == 0)
+	  && (initialize_aggregate((*ptr), NULL) != FFI_OK))
 	return FFI_BAD_TYPEDEF;
 
+#ifndef FFI_TARGET_HAS_COMPLEX_TYPE
+      if ((*ptr)->type == FFI_TYPE_COMPLEX)
+	abort();
+#endif
       /* Perform a sanity check on the argument type, do this
 	 check after the initialization.  */
       FFI_ASSERT_VALID_TYPE(*ptr);
 
-#if !defined X86_ANY && !defined S390 && !defined PA
-#ifdef SPARC
-      if (((*ptr)->type == FFI_TYPE_STRUCT
-	   && ((*ptr)->size > 16 || cif->abi != FFI_V9))
-	  || ((*ptr)->type == FFI_TYPE_LONGDOUBLE
-	      && cif->abi != FFI_V9))
-	bytes += sizeof(void*);
-      else
-#endif
+      /* Bound the whole argument list, whatever the port does with it.  */
+      if ((*ptr)->size > FFI_MAX_ARG_BYTES
+	  || FFI_ALIGN ((*ptr)->size, 16) > FFI_MAX_ARG_BYTES - arg_bytes)
+	return FFI_BAD_TYPEDEF;
+      arg_bytes += FFI_ALIGN ((*ptr)->size, 16);
+
+#if !defined FFI_TARGET_SPECIFIC_STACK_SPACE_ALLOCATION
 	{
 	  /* Add any padding if necessary */
 	  if (((*ptr)->alignment - 1) & bytes)
-	    bytes = (unsigned)ALIGN(bytes, (*ptr)->alignment);
+	    bytes = (unsigned)FFI_ALIGN(bytes, (*ptr)->alignment);
 
 #ifdef TILE
 	  if (bytes < 10 * FFI_SIZEOF_ARG &&
@@ -198,7 +322,11 @@ ffi_status FFI_HIDDEN ffi_prep_cif_core(ffi_cif *cif, ffi_abi abi,
 	    bytes = 6*4;
 #endif
 
-	  bytes += STACK_ARG_SIZE((*ptr)->size);
+	  /* cif->bytes is an unsigned int: refuse a total it cannot hold
+	     rather than let ffi_call allocate the truncated size.  */
+	  if (bytes > INT_MAX || (*ptr)->size > INT_MAX - bytes)
+	    return FFI_BAD_TYPEDEF;
+	  bytes += (unsigned int)STACK_ARG_SIZE((*ptr)->size);
 	}
 #endif
     }
@@ -228,7 +356,26 @@ ffi_status ffi_prep_cif_var(ffi_cif *cif,
                             ffi_type *rtype,
                             ffi_type **atypes)
 {
-  return ffi_prep_cif_core(cif, abi, 1, nfixedargs, ntotalargs, rtype, atypes);
+  ffi_status rc;
+  size_t int_size = ffi_type_sint.size;
+  unsigned int i;
+
+  rc = ffi_prep_cif_core(cif, abi, 1, nfixedargs, ntotalargs, rtype, atypes);
+
+  if (rc != FFI_OK)
+    return rc;
+
+  for (i = nfixedargs; i < ntotalargs; i++)
+    {
+      ffi_type *arg_type = atypes[i];
+      if (arg_type == &ffi_type_float
+          || ((arg_type->type != FFI_TYPE_STRUCT
+               && arg_type->type != FFI_TYPE_COMPLEX)
+              && arg_type->size < int_size))
+        return FFI_BAD_ARGTYPE;
+    }
+
+  return FFI_OK;
 }
 
 #if FFI_CLOSURES
@@ -243,3 +390,64 @@ ffi_prep_closure (ffi_closure* closure,
 }
 
 #endif
+
+ffi_status
+ffi_get_struct_offsets (ffi_abi abi, ffi_type *struct_type, size_t *offsets)
+{
+  if (! (abi > FFI_FIRST_ABI && abi < FFI_LAST_ABI))
+    return FFI_BAD_ABI;
+  if (struct_type->type != FFI_TYPE_STRUCT)
+    return FFI_BAD_TYPEDEF;
+
+#if HAVE_LONG_DOUBLE_VARIANT
+  ffi_prep_types (abi);
+#endif
+
+  return initialize_aggregate(struct_type, offsets);
+}
+
+/* Generic ffi_call_plan: a portable fallback compiled on every target that does
+   not provide its own accelerated implementation.  The x86-64 SysV backend
+   (ffi64.c) defines these with a fast path under __x86_64__ && !__ILP32__, but
+   that file is not built for Windows x86-64 (X86_WIN64), which uses ffiw64.c
+   instead -- and clang-cl and MSYS/mingw both define __x86_64__ there.  So
+   exclude the fallback only when ffi64.c actually provides it; everywhere else
+   this plan just records the cif and invoke calls ffi_call, so the API is
+   always present and links on all targets.  The cif must outlive the plan. */
+#if !(defined(__x86_64__) && !defined(__ILP32__) && !defined(X86_WIN64))
+
+struct ffi_call_plan
+{
+  ffi_cif *cif;
+};
+
+ffi_call_plan *
+ffi_call_plan_alloc (ffi_cif *cif)
+{
+  ffi_call_plan *plan = malloc (sizeof (struct ffi_call_plan));
+  if (plan != NULL)
+    plan->cif = cif;
+  return plan;
+}
+
+void
+ffi_call_plan_invoke (ffi_call_plan *plan, void (*fn) (void),
+		      void *rvalue, void **avalue)
+{
+  ffi_call (plan->cif, fn, rvalue, avalue);
+}
+
+void
+ffi_call_plan_free (ffi_call_plan *plan)
+{
+  free (plan);
+}
+
+size_t
+ffi_call_plan_size (ffi_call_plan *plan)
+{
+  /* The generic plan is a bare handle; there is no separate move-list.  */
+  return plan != NULL ? sizeof (struct ffi_call_plan) : 0;
+}
+
+#endif /* generic ffi_call_plan fallback */
