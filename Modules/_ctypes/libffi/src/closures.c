@@ -958,7 +958,9 @@ dlmmap (void *start, size_t length, int prot,
     {
       ptr = mmap (start, length, prot | PROT_EXEC, flags, fd, offset);
 
-      if (ptr != MFAIL || (errno != EPERM && errno != EACCES))
+      /* OpenBSD refuses writable and executable mappings with ENOTSUP.  */
+      if (ptr != MFAIL
+	  || (errno != EPERM && errno != EACCES && errno != ENOTSUP))
 	/* Cool, no need to mess with separate segments.  */
 	return ptr;
 

@@ -2071,9 +2071,10 @@ class PyBuildExt(build_ext):
 
     def configure_ctypes(self, ext):
         if not self.use_system_libffi:
-            # the bundled libffi, unchanged, built by its own configure and
-            # makefiles as a static library of position independent code,
-            # with the compiler and flags Tauthon is built with
+            # the bundled libffi (see Modules/_ctypes/README.libffi), built
+            # by its own configure and makefiles as a static library of
+            # position independent code, with the compiler and flags
+            # Tauthon is built with
             srcdir = sysconfig.get_config_var('srcdir')
             ffi_builddir = os.path.join(self.build_temp, 'libffi')
             ffi_srcdir = os.path.abspath(os.path.join(srcdir, 'Modules',
