@@ -1,0 +1,2 @@
+The bundled libffi builds with OpenBSD's make, and :mod:`ctypes` callbacks
+work under OpenBSD's W^X.

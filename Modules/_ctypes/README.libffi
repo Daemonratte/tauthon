@@ -1,0 +1,20 @@
+Modules/_ctypes/libffi is the libffi 3.8.2 release tarball
+(libffi-3.8.2.tar.gz, sha256
+a699fda2b090c4b46cb79cf60c4dacfce480eb05742c0de66acf3af174a47f92), with
+two changes that are not in a libffi release yet:
+
+- Makefile.am, configure.ac: "-include $(tmake_file)" only where a target
+  has a target makefile (AIX), as OpenBSD's make stops at an include
+  without a file name.
+- src/closures.c: when the system refuses a writable and executable
+  mapping with ENOTSUP, as OpenBSD does, fall back to the two mappings of
+  a temporary file, as for EPERM and EACCES.
+
+configure and Makefile.in are regenerated from them with the tools of the
+release: autoconf 2.72, automake 1.18.1, and libtool 2.5.4's m4 files
+(ACLOCAL_PATH=/usr/share/aclocal aclocal -I m4 && autoconf && automake),
+without the ChangeLog that "make dist" adds, as in libffi's repository.
+
+To update libffi: unpack the new release here unchanged, keep those of
+the changes above that it does not have yet, regenerate the same way, and
+update this file.
