@@ -2203,6 +2203,19 @@ class PyBuildExt(build_ext):
                         )
         self.extensions.append(ext)
 
+    def compiler_accepts(self, flag):
+        """Whether the C compiler takes flag, tried on an empty file"""
+        from distutils.dir_util import mkpath
+        mkpath(self.build_temp)
+        src = os.path.join(self.build_temp, 'flagtest.c')
+        with open(src, 'w') as f:
+            f.write('int flagtest;\n')
+        try:
+            self.compiler.compile([src], extra_postargs=[flag])
+        except CompileError:
+            return False
+        return True
+
     def configure_ctypes(self, ext):
         if not self.use_system_libffi:
             # the bundled libffi, unchanged, built by its own configure and
@@ -2233,10 +2246,16 @@ class PyBuildExt(build_ext):
                                 '--with-pic', '--disable-docs']
                 if not self.verbose:
                     config_args.append("-q")
+                values = dict((var, sysconfig.get_config_var(var) or '')
+                              for var in ('CC', 'CFLAGS', 'LDFLAGS'))
+                # keep libffi's functions private to _ctypes: the process may
+                # have loaded another libffi, as GLib does, and neither may
+                # call into the other
+                if self.compiler_accepts('-fvisibility=hidden'):
+                    values['CFLAGS'] += ' -fvisibility=hidden'
                 # quoted for the shell as pipes.quote does; pipes imports
                 # io, whose C module is the host's when cross compiling
-                env = " ".join("%s='%s'" % (var, (sysconfig.get_config_var(var) or '')
-                                                 .replace("'", "'\\''"))
+                env = " ".join("%s='%s'" % (var, values[var].replace("'", "'\\''"))
                                for var in ('CC', 'CFLAGS', 'LDFLAGS'))
 
                 cmd = "cd %s && env %s '%s/configure' %s" \
