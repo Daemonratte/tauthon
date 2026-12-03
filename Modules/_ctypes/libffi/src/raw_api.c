@@ -42,11 +42,11 @@ ffi_raw_size (ffi_cif *cif)
   for (i = cif->nargs-1; i >= 0; i--, at++)
     {
 #if !FFI_NO_STRUCTS
-      if ((*at)->type == FFI_TYPE_STRUCT)
-	result += ALIGN (sizeof (void*), FFI_SIZEOF_ARG);
+      if ((*at)->type == FFI_TYPE_STRUCT || (*at)->type == FFI_TYPE_VECTOR)
+	result += FFI_ALIGN (sizeof (void*), FFI_SIZEOF_ARG);
       else
 #endif
-	result += ALIGN ((*at)->size, FFI_SIZEOF_ARG);
+	result += FFI_ALIGN ((*at)->size, FFI_SIZEOF_ARG);
     }
 
   return result;
@@ -82,11 +82,16 @@ ffi_raw_to_ptrarray (ffi_cif *cif, ffi_raw *raw, void **args)
 	  break;
 #endif
 	
-#if !FFI_NO_STRUCTS  
+#if !FFI_NO_STRUCTS
 	case FFI_TYPE_STRUCT:
+	case FFI_TYPE_VECTOR:
 	  *args = (raw++)->ptr;
 	  break;
 #endif
+
+	case FFI_TYPE_COMPLEX:
+	  *args = (raw++)->ptr;
+	  break;
 
 	case FFI_TYPE_POINTER:
 	  *args = (void*) &(raw++)->ptr;
@@ -94,7 +99,7 @@ ffi_raw_to_ptrarray (ffi_cif *cif, ffi_raw *raw, void **args)
 	  
 	default:
 	  *args = raw;
-	  raw += ALIGN ((*tp)->size, FFI_SIZEOF_ARG) / FFI_SIZEOF_ARG;
+	  raw += FFI_ALIGN ((*tp)->size, FFI_SIZEOF_ARG) / FFI_SIZEOF_ARG;
 	}
     }
 
@@ -106,15 +111,20 @@ ffi_raw_to_ptrarray (ffi_cif *cif, ffi_raw *raw, void **args)
   for (i = 0; i < cif->nargs; i++, tp++, args++)
     {	  
 #if !FFI_NO_STRUCTS
-      if ((*tp)->type == FFI_TYPE_STRUCT)
+      if ((*tp)->type == FFI_TYPE_STRUCT || (*tp)->type == FFI_TYPE_VECTOR)
 	{
 	  *args = (raw++)->ptr;
 	}
       else
 #endif
+      if ((*tp)->type == FFI_TYPE_COMPLEX)
+	{
+	  *args = (raw++)->ptr;
+	}
+      else
 	{
 	  *args = (void*) raw;
-	  raw += ALIGN ((*tp)->size, sizeof (void*)) / sizeof (void*);
+	  raw += FFI_ALIGN ((*tp)->size, sizeof (void*)) / sizeof (void*);
 	}
     }
 
@@ -163,9 +173,14 @@ ffi_ptrarray_to_raw (ffi_cif *cif, void **args, ffi_raw *raw)
 
 #if !FFI_NO_STRUCTS
 	case FFI_TYPE_STRUCT:
+	case FFI_TYPE_VECTOR:
 	  (raw++)->ptr = *args;
 	  break;
 #endif
+
+	case FFI_TYPE_COMPLEX:
+	  (raw++)->ptr = *args;
+	  break;
 
 	case FFI_TYPE_POINTER:
 	  (raw++)->ptr = **(void***) args;
@@ -173,7 +188,7 @@ ffi_ptrarray_to_raw (ffi_cif *cif, void **args, ffi_raw *raw)
 
 	default:
 	  memcpy ((void*) raw->data, (void*)*args, (*tp)->size);
-	  raw += ALIGN ((*tp)->size, FFI_SIZEOF_ARG) / FFI_SIZEOF_ARG;
+	  raw += FFI_ALIGN ((*tp)->size, FFI_SIZEOF_ARG) / FFI_SIZEOF_ARG;
 	}
     }
 }
@@ -217,10 +232,15 @@ ffi_prep_raw_closure_loc (ffi_raw_closure* cl,
 {
   ffi_status status;
 
+  /* Pass the closure itself as the user_data that ffi_translate_args
+     receives, not codeloc.  The two aliased before static trampolines, but
+     with FFI_EXEC_STATIC_TRAMP codeloc points into the read-only trampoline
+     code table, so reading cl->fun/cl->user_data through it would load
+     garbage and make a wild indirect call (GHSA-w6j9-w53f-2857).  */
   status = ffi_prep_closure_loc ((ffi_closure*) cl,
 				 cif,
 				 &ffi_translate_args,
-				 codeloc,
+				 cl,
 				 codeloc);
   if (status == FFI_OK)
     {
