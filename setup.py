@@ -2058,52 +2058,59 @@ class PyBuildExt(build_ext):
 
     def configure_ctypes(self, ext):
         if not self.use_system_libffi:
+            # the bundled libffi, unchanged, built by its own configure and
+            # makefiles as a static library of position independent code,
+            # with the compiler and flags Tauthon is built with
             srcdir = sysconfig.get_config_var('srcdir')
             ffi_builddir = os.path.join(self.build_temp, 'libffi')
             ffi_srcdir = os.path.abspath(os.path.join(srcdir, 'Modules',
                                          '_ctypes', 'libffi'))
-            ffi_configfile = os.path.join(ffi_builddir, 'fficonfig.py')
+            ffi_makefile = os.path.join(ffi_builddir, 'Makefile')
+            ffi_lib = os.path.join(ffi_builddir, '.libs', 'libffi.a')
 
             from distutils.dep_util import newer_group
 
             config_sources = [os.path.join(ffi_srcdir, fname)
                               for fname in os.listdir(ffi_srcdir)
                               if os.path.isfile(os.path.join(ffi_srcdir, fname))]
-            if self.force or newer_group(config_sources,
-                                         ffi_configfile):
+            if self.force or newer_group(config_sources, ffi_makefile):
                 from distutils.dir_util import mkpath
                 mkpath(ffi_builddir)
                 config_args = [arg for arg in sysconfig.get_config_var("CONFIG_ARGS").split()
                                if (('--host=' in arg) or ('--build=' in arg))]
+                config_args += ['--disable-shared', '--enable-static',
+                                '--with-pic', '--disable-docs']
                 if not self.verbose:
                     config_args.append("-q")
+                # quoted for the shell as pipes.quote does; pipes imports
+                # io, whose C module is the host's when cross compiling
+                env = " ".join("%s='%s'" % (var, (sysconfig.get_config_var(var) or '')
+                                                 .replace("'", "'\\''"))
+                               for var in ('CC', 'CFLAGS', 'LDFLAGS'))
 
-                # Pass empty CFLAGS because we'll just append the resulting
-                # CFLAGS to Python's; -g or -O2 is to be avoided.
-                cmd = "cd %s && env CFLAGS='' '%s/configure' %s" \
-                      % (ffi_builddir, ffi_srcdir, " ".join(config_args))
+                cmd = "cd %s && env %s '%s/configure' %s" \
+                      % (ffi_builddir, env, ffi_srcdir, " ".join(config_args))
 
                 res = os.system(cmd)
-                if res or not os.path.exists(ffi_configfile):
+                if res or not os.path.exists(ffi_makefile):
                     print "Failed to configure _ctypes module"
                     return False
 
-            fficonfig = {}
-            with open(ffi_configfile) as f:
-                exec f in fficonfig
+            res = os.system("cd %s && %s libffi.la" % (ffi_builddir,
+                                                       os.environ.get('MAKE', 'make')))
+            if res or not os.path.exists(ffi_lib):
+                print "Failed to build the libffi of the _ctypes module"
+                return False
 
-            # Add .S (preprocessed assembly) to C compiler source extensions.
-            self.compiler.src_extensions.append('.S')
-
-            include_dirs = [os.path.join(ffi_builddir, 'include'),
-                            ffi_builddir,
-                            os.path.join(ffi_srcdir, 'src')]
-            extra_compile_args = fficonfig['ffi_cflags'].split()
-
-            ext.sources.extend(os.path.join(ffi_srcdir, f) for f in
-                               fficonfig['ffi_sources'])
-            ext.include_dirs.extend(include_dirs)
-            ext.extra_compile_args.extend(extra_compile_args)
+            ffi_inc = os.path.join(ffi_builddir, 'include')
+            ffi_headers = glob(os.path.join(ffi_inc, '*.h'))
+            for func, define in (('ffi_prep_cif_var', 'HAVE_FFI_PREP_CIF_VAR'),
+                                 ('ffi_prep_closure_loc', 'HAVE_FFI_PREP_CLOSURE_LOC'),
+                                 ('ffi_closure_alloc', 'HAVE_FFI_CLOSURE_ALLOC')):
+                if grep_headers_for(func, ffi_headers):
+                    ext.extra_compile_args.append("-D%s=1" % define)
+            ext.include_dirs.append(ffi_inc)
+            ext.extra_objects.append(ffi_lib)
         return True
 
     def detect_ctypes(self, inc_dirs, lib_dirs):
