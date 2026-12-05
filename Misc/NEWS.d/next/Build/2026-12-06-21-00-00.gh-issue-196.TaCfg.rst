@@ -1,0 +1,4 @@
+Install the config script as ``tauthon2.8-config``, with ``tauthon2-config``
+and ``tauthon-config`` next to the interpreter, as build systems that run
+``$PYTHON-config`` expect; ``python2.8-config``, ``python2-config`` and
+``python-config`` stay.
