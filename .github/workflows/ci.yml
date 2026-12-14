@@ -163,3 +163,54 @@ jobs:
           .\tauthon.bat -m test.pythoninfo
           .\PCbuild\rt.bat -p x64 -q -uall -u-cpu -u-largefile -rwW --slowest -j2 -x test_concurrent_futures -x test_list -x test_tuple
 
+
+  build-openbsd:
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        target:
+          - os: openbsd
+            cpu: amd64
+        include:
+          - target:
+              os: openbsd
+            builder: ubuntu-latest # GitHub has no OpenBSD runners, so OpenBSD runs in a VM on Linux
+    name: '${{ matrix.target.os }}-${{ matrix.target.cpu }}'
+    runs-on: ${{ matrix.builder }}
+    steps:
+      - name: Git checkout
+        uses: actions/checkout@v6
+
+      - name: Environment variables
+        shell: bash
+        run: |
+          echo "CFLAGS=-O3 -march=native -pipe" >> $GITHUB_ENV
+          ncpu="$(nproc)"
+          [[ -z "${ncpu}" || ${ncpu} -le 0 ]] && ncpu="1"
+          echo "ncpu=${ncpu}" >> $GITHUB_ENV
+
+      - name: Install build dependencies (OpenBSD)
+        uses: vmactions/openbsd-vm@v1
+        with:
+          release: '8'
+          cpu: ${{ env.ncpu }}
+          envs: 'CFLAGS ncpu'
+          usesh: true
+          prepare: pkg_add -I bzip2 gdbm libffi sqlite3 xz
+
+      - name: Run tests (OpenBSD)
+        # runs inside the VM, with BSD make, LibreSSL and only the system's libraries
+        shell: openbsd {0}
+        run: |
+          set -e
+          export LC_CTYPE=en_US.UTF-8
+          ./configure --with-system-ffi --with-system-expat CPPFLAGS=-I/usr/local/include LDFLAGS=-L/usr/local/lib
+          make -j${ncpu}
+          make pythoninfo
+          make smelly
+          # BSD make has no $(filter), so -j goes to regrtest directly, as on macOS.
+          # test_multiprocessing hangs, from a futex bug in the kernels of OpenBSD 7.8 to 8.0.
+          make -j${ncpu} buildbottest EXTRATESTOPTS="-j${ncpu} -uall,-cpu -x test_multiprocessing"
+          # Needs to run sequentially.
+          make buildbottest EXTRATESTOPTS="test_curses"
