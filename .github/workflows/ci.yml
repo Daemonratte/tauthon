@@ -3,6 +3,7 @@ on:
   push:
     branches:
       - master
+      - test/openbsd-ci
   pull_request:
   workflow_dispatch:
 
