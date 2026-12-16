@@ -3,6 +3,7 @@ on:
   push:
     branches:
       - master
+      - test/ci-macos
   pull_request:
   workflow_dispatch:
 
