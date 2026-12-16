@@ -34,7 +34,7 @@ jobs:
             builder: ubuntu-26.04-arm
           - target:
               os: macos
-            builder: macos-latest
+            builder: macos-26 # macOS 26 on arm64, which macos-latest named until GitHub moved it
           - target:
               os: windows
             builder: windows-2025
