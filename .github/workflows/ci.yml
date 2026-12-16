@@ -3,6 +3,7 @@ on:
   push:
     branches:
       - master
+      - test/ci-bsd-musl
   pull_request:
   workflow_dispatch:
 
