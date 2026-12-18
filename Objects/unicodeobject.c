@@ -6156,7 +6156,7 @@ PyUnicode_AsUnicodeEscapeString(PyObject *unicode)
     char *p;
     int kind;
     void *data;
-    Py_ssize_t expandsize = 0;
+    Py_ssize_t expandsize;
 
     /* Initial allocation is based on the longest-possible character
        escape.
@@ -6175,11 +6175,10 @@ PyUnicode_AsUnicodeEscapeString(PyObject *unicode)
     len = PyUnicode_GET_LENGTH(unicode);
     kind = PyUnicode_KIND(unicode);
     data = PyUnicode_DATA(unicode);
-    switch (kind) {
-    case PyUnicode_1BYTE_KIND: expandsize = 4; break;
-    case PyUnicode_2BYTE_KIND: expandsize = 6; break;
-    case PyUnicode_4BYTE_KIND: expandsize = 10; break;
-    }
+    /* as in PyUnicode_AsRawUnicodeEscapeString() and here in CPython 3.6;
+       the switch conversion of GCC 16 made the former switch on the kind a
+       division by zero for every string on 64-bit PowerPC */
+    expandsize = kind * 2 + 2;
 
     if (len == 0)
         return PyBytes_FromStringAndSize(NULL, 0);
