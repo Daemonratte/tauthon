@@ -4188,6 +4188,19 @@ _PyUnicode_Finish(PyObject *unicode)
     return unicode_finish(unicode);
 }
 
+/* Tauthon: code outside this file may change the characters of unicode in
+   place, as Python 2.7 code did with a fresh string: it is ready, only the
+   caller holds it, and nothing kept beside the characters (hash, the
+   default-encoded str, a UTF-8 or Py_UNICODE copy) would miss the change */
+int
+_PyUnicode_Modifiable(PyObject *unicode)
+{
+    return PyUnicode_Check(unicode) && PyUnicode_IS_READY(unicode) &&
+           unicode_modifiable(unicode) &&
+           !_PyUnicode_STATE(unicode).extras &&
+           !_PyUnicode_HAS_UTF8_MEMORY(unicode);
+}
+
 int
 _PyUnicode_EnterABI27(void)
 {

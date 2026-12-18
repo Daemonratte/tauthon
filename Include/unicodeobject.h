@@ -459,6 +459,10 @@ PyAPI_FUNC(int) _PyUnicode_EnterABI27(void);
 PyAPI_FUNC(PyObject *) _PyUnicode_Create(Py_ssize_t size, Py_UCS4 maxchar);
 PyAPI_FUNC(PyObject *) _PyUnicode_Finish(PyObject *unicode);
 
+/* Tauthon: nonzero if the caller may change the characters of unicode in
+   place; the kind and the largest character must stay as they are */
+PyAPI_FUNC(int) _PyUnicode_Modifiable(PyObject *unicode);
+
 #if Py_UNICODE_SIZE == 2
 #define _PyUnicode_LENSWAP(op) (((PyASCIIObject *)(op))->state.lenswap)
 #else
