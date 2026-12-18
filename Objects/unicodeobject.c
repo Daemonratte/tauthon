@@ -15692,6 +15692,53 @@ unicode27_new(PyObject *unicode)
 #define unicode27_new(unicode) (unicode)
 #endif
 
+#if Py_UNICODE_SIZE == 2
+/* Python 2.7 with a 2-byte Py_UNICODE reads a surrogate pair as one
+   character, also a pair that forms where two strings meet: an extension
+   built for it joins u'\ud83d' and u'\ude00' to get U+1F600 (simplejson
+   does so for "\ud83d\ude00").  The strings that its calls put together
+   get the character. */
+static PyObject *
+unicode27_pairs(PyObject *unicode)
+{
+    Py_ssize_t i, len;
+    Py_UNICODE *units;
+    PyObject *joined;
+    int kind;
+    void *data;
+
+    if (unicode == NULL || PyUnicode_READY(unicode) == -1)
+        return unicode;
+    kind = PyUnicode_KIND(unicode);
+    if (kind == PyUnicode_1BYTE_KIND)
+        return unicode;
+    data = PyUnicode_DATA(unicode);
+    len = PyUnicode_GET_LENGTH(unicode);
+    for (i = 0; i + 1 < len; i++) {
+        if (Py_UNICODE_IS_HIGH_SURROGATE(PyUnicode_READ(kind, data, i)) &&
+            Py_UNICODE_IS_LOW_SURROGATE(PyUnicode_READ(kind, data, i + 1)))
+            break;
+    }
+    if (i + 1 >= len)
+        return unicode;
+    /* its units are those of Python 2.7: read them as Python 2.7 did */
+    units = PyUnicode_AsUnicodeAndSize(unicode, &len);
+    joined = units != NULL ? unicode27_filled(units, len, len) : NULL;
+    Py_DECREF(unicode);
+    return joined;
+}
+#define UNICODE27_PAIRS(ret, name, params, args)      \
+    PyAPI_FUNC(ret) ABI27(name) params;               \
+    ret ABI27(name) params                            \
+    {                                                 \
+        if (!unicode_abi27 && _PyUnicode_EnterABI27() < 0) \
+            return NULL;                              \
+        return unicode27_new(unicode27_pairs(PyUnicode_ ## name args)); \
+    }
+#else
+#define UNICODE27_PAIRS UNICODE27
+#endif
+
 #define _UNICODE27(ret, name, params, args)           \
     PyAPI_FUNC(ret) _ABI27(name) params;              \
     ret _ABI27(name) params { return _PyUnicode_ ## name args; }
@@ -15726,7 +15773,9 @@ UNICODE27_VALUE(Py_ssize_t, AsWideChar,
 UNICODE27_VALUE(int, Compare,
           (PyObject *left, PyObject *right),
           (left, right))
-UNICODE27(PyObject *, Concat, (PyObject *left, PyObject *right), (left, right))
+UNICODE27_PAIRS(PyObject *, Concat,
+                (PyObject *left, PyObject *right),
+                (left, right))
 UNICODE27_VALUE(int, Contains,
           (PyObject *container, PyObject *element),
           (container, element))
@@ -15814,9 +15863,9 @@ UNICODE27_VALUE(Py_ssize_t, Find,
           (PyObject *str, PyObject *substr, Py_ssize_t start, Py_ssize_t end,
            int direction),
           (str, substr, start, end, direction))
-UNICODE27(PyObject *, Format,
-          (PyObject *format, PyObject *args),
-          (format, args))
+UNICODE27_PAIRS(PyObject *, Format,
+                (PyObject *format, PyObject *args),
+                (format, args))
 UNICODE27(PyObject *, FromEncodedObject,
           (PyObject *obj, const char *encoding, const char *errors),
           (obj, encoding, errors))
@@ -15836,18 +15885,18 @@ UNICODE27(PyObject *, FromWideChar,
 UNICODE27_VALUE(const char *, GetDefaultEncoding, (void), ())
 UNICODE27_VALUE(Py_UNICODE, GetMax, (void), ())
 UNICODE27_VALUE(Py_ssize_t, GetSize, (PyObject *unicode), (unicode))
-UNICODE27(PyObject *, Join,
-          (PyObject *separator, PyObject *seq),
-          (separator, seq))
+UNICODE27_PAIRS(PyObject *, Join,
+                (PyObject *separator, PyObject *seq),
+                (separator, seq))
 UNICODE27(PyObject *, Partition, (PyObject *s, PyObject *sep), (s, sep))
 UNICODE27(PyObject *, RPartition, (PyObject *s, PyObject *sep), (s, sep))
 UNICODE27(PyObject *, RSplit,
           (PyObject *s, PyObject *sep, Py_ssize_t maxsplit),
           (s, sep, maxsplit))
-UNICODE27(PyObject *, Replace,
-          (PyObject *str, PyObject *substr, PyObject *replstr,
-           Py_ssize_t maxcount),
-          (str, substr, replstr, maxcount))
+UNICODE27_PAIRS(PyObject *, Replace,
+                (PyObject *str, PyObject *substr, PyObject *replstr,
+                 Py_ssize_t maxcount),
+                (str, substr, replstr, maxcount))
 UNICODE27(PyObject *, RichCompare,
           (PyObject *left, PyObject *right, int op),
           (left, right, op))
