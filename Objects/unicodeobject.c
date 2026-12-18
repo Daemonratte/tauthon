@@ -204,6 +204,10 @@ static PyObject *unicode_latin1[256] = {NULL};
    sys.setdefaultencoding() changes it.  It must be an ASCII-compatible
    encoding that is part of the standard library. */
 static char unicode_default_encoding[100 + 1] = "ascii";
+/* Python 2: the default encoding leaves ASCII as it is (ascii, utf-8,
+   latin-1 ...), so the default-encoded bytes of an ASCII string are its
+   characters; see _PyUnicode_AsDefaultEncodedASCII() */
+static int unicode_default_keeps_ascii = 1;
 
 /* Python 2: extras of unicode objects that most strings never need, kept
    in a table keyed by the address of the object instead of a member of
@@ -4284,11 +4288,44 @@ PyUnicode_SetDefaultEncoding(const char *encoding)
     v = _PyCodec_Lookup(encoding);
     if (v == NULL)
         return -1;
-    Py_DECREF(v);
     strncpy(unicode_default_encoding,
             encoding,
             sizeof(unicode_default_encoding) - 1);
+
+    /* Python 2: does the encoding leave ASCII as it is, both ways?  Codecs
+       such as raw_unicode_escape encode ASCII as it is but decode escape
+       sequences in it, so the ones that do are known by name. */
+    {
+        PyObject *name = PyObject_GetAttrString(v, "name");
+        const char *n = name != NULL && PyString_Check(name) ?
+                        PyString_AS_STRING(name) : "";
+        unicode_default_keeps_ascii = (strcmp(n, "ascii") == 0 ||
+                                       strcmp(n, "utf-8") == 0 ||
+                                       strcmp(n, "iso8859-1") == 0);
+        Py_XDECREF(name);
+        PyErr_Clear();
+    }
+    Py_DECREF(v);
     return 0;
+}
+
+/* Python 2: the default-encoded bytes of an ASCII string without making a
+   str: its characters, which live as long as the object.  NULL, without an
+   exception, when the string is not ASCII or the default encoding changes
+   ASCII; then _PyUnicode_AsDefaultEncodedString() applies. */
+const char *
+_PyUnicode_AsDefaultEncodedASCII(PyObject *unicode, Py_ssize_t *size)
+{
+    if (!unicode_default_keeps_ascii)
+        return NULL;
+    if (PyUnicode_READY(unicode) == -1) {
+        PyErr_Clear();
+        return NULL;
+    }
+    if (!PyUnicode_IS_ASCII(unicode))
+        return NULL;
+    *size = PyUnicode_GET_LENGTH(unicode);
+    return (const char *)PyUnicode_DATA(unicode);
 }
 
 PyObject *
@@ -14908,12 +14945,16 @@ static Py_ssize_t
 unicode_buffer_getcharbuf(PyObject *self, Py_ssize_t index, const void **ptr)
 {
     PyObject *str;
+    Py_ssize_t size;
 
     if (index != 0) {
         PyErr_SetString(PyExc_SystemError,
                         "accessing non-existent unicode segment");
         return -1;
     }
+    *ptr = _PyUnicode_AsDefaultEncodedASCII(self, &size);
+    if (*ptr != NULL)
+        return size;
     str = _PyUnicode_AsDefaultEncodedString(self, NULL);
     if (str == NULL)
         return -1;

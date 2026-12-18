@@ -1279,6 +1279,11 @@ PyAPI_FUNC(int) PyUnicode_SetDefaultEncoding(
 PyAPI_FUNC(PyObject *) _PyUnicode_AsDefaultEncodedString(
     PyObject *unicode,
     const char *errors);
+
+/* Python 2: the default-encoded bytes of an ASCII string, without a str;
+   NULL without an exception when they are not its characters */
+PyAPI_FUNC(const char *) _PyUnicode_AsDefaultEncodedASCII(
+    PyObject *unicode, Py_ssize_t *size);
 #endif
 
 /* --- Generic Codecs ----------------------------------------------------- */
