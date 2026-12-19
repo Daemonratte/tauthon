@@ -2808,6 +2808,29 @@ get_versions(PyObject *self)
 }
 
 
+#ifdef Py_USING_UNICODE
+/* PyUnicode_AS_UNICODE() and PyUnicode_GET_SIZE() as code written for
+   Python 2 uses them, after it defined names of PEP 393 itself for Python
+   versions before 3.3 (lxml does so) */
+#undef PyUnicode_IS_READY
+#define PyUnicode_IS_READY(op) (0)
+#undef PyUnicode_IS_COMPACT
+#define PyUnicode_IS_COMPACT(op) (0)
+#undef PyUnicode_IS_COMPACT_ASCII
+#define PyUnicode_IS_COMPACT_ASCII(op) (0)
+
+static PyObject *
+unicode_as_unicode_py2(PyObject *self, PyObject *arg)
+{
+    if (!PyUnicode_Check(arg)) {
+        PyErr_SetString(PyExc_TypeError, "unicode expected");
+        return NULL;
+    }
+    return PyUnicode_FromUnicode(PyUnicode_AS_UNICODE(arg),
+                                 PyUnicode_GET_SIZE(arg));
+}
+#endif
+
 static PyMethodDef TestMethods[] = {
     {"raise_exception",         raise_exception,                 METH_VARARGS},
     {"set_errno",               set_errno,                       METH_VARARGS},
@@ -2901,6 +2924,7 @@ static PyMethodDef TestMethods[] = {
     {"unicode_check_abi27",     (PyCFunction)unicode_check_abi27, METH_NOARGS},
     {"unicode_findchar",        unicode_findchar,                METH_VARARGS},
     {"unicode_encodedecimal",   unicode_encodedecimal,           METH_VARARGS},
+    {"unicode_as_unicode_py2",  unicode_as_unicode_py2,          METH_O},
 #endif
 #ifdef WITH_THREAD
     {"_test_thread_state",  test_thread_state,                   METH_VARARGS},
