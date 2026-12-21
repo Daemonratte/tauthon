@@ -250,12 +250,13 @@ typedef struct {
          * compact = 1
          * ready = 1
          * ascii = 0
-         * utf8 is not shared with data
-         * utf8_length = 0 if utf8 is NULL
-         * wstr is shared with data and wstr_length=length
+         * utf8 is not shared with data (Python 2: it is in the extras of
+           unicodeobject.c)
+         * wstr is shared with data
            if kind=PyUnicode_2BYTE_KIND and sizeof(Py_UNICODE)=2
            or if kind=PyUnicode_4BYTE_KIND and sizeof(Py_UNICODE)=4
-         * wstr_length = 0 if wstr is NULL
+         * (length is the length of wstr, except for kind=PyUnicode_4BYTE_KIND
+           with sizeof(Py_UNICODE)=2, which has it in the extras)
          * (data starts just after the structure)
 
        - legacy string, not ready:
@@ -390,14 +391,12 @@ typedef struct {
 
 /* Non-ASCII strings allocated through PyUnicode_New use the
    PyCompactUnicodeObject structure. state.compact is set, and the data
-   immediately follow the structure. */
+   immediately follow the structure.  Python 2: it is PyASCIIObject, so
+   that such a string takes no more memory than in Python 2.7; the members
+   utf8_length, utf8 and wstr_length of CPython are in the extras of
+   unicodeobject.c, as for legacy strings. */
 typedef struct {
     PyASCIIObject _base;
-    Py_ssize_t utf8_length;     /* Number of bytes in utf8, excluding the
-                                 * terminating \0. */
-    char *utf8;                 /* UTF-8 representation (null-terminated) */
-    Py_ssize_t wstr_length;     /* Number of code points in wstr, possible
-                                 * surrogates count as two code points. */
 } PyCompactUnicodeObject;
 
 /* Strings allocated through PyUnicode_FromUnicode(NULL, len) and the
@@ -437,9 +436,10 @@ PyAPI_DATA(PyTypeObject) PyUnicode_Type;
       ((PyASCIIObject*)(op))->state.kind == sizeof(Py_UNICODE) || \
       ((PyASCIIObject*)(op))->state.sidedata))
 
-/* Python 2: the length of the Py_UNICODE representation of a ready legacy
-   string that keeps it in the extras or beside its data in the extras
-   (sidedata), or 0 */
+/* Python 2: the length of the Py_UNICODE representation that the extras
+   hold: of a ready legacy string that keeps it in the extras or beside its
+   data in the extras (sidedata), and of a compact string with characters
+   above U+FFFF when Py_UNICODE has 2 bytes; 0 if there is none */
 PyAPI_FUNC(Py_ssize_t) _PyUnicode_LegacyWstrLength(PyObject *unicode);
 
 /* Python 2: the data of a legacy string with state.sidedata */
@@ -476,17 +476,16 @@ PyAPI_FUNC(int) _PyUnicode_Modifiable(PyObject *unicode);
 
 /* Tauthon: the length in code points of a string with state.lenswap */
 #define _PyUnicode_SWAPPED_LENGTH(op)                          \
-    (((PyASCIIObject *)(op))->state.compact ?                  \
-     ((PyCompactUnicodeObject *)(op))->wstr_length :           \
-     _PyUnicode_LegacyWstrLength((PyObject *)(op)))
+    _PyUnicode_LegacyWstrLength((PyObject *)(op))
 
 #define PyUnicode_WSTR_LENGTH(op) \
-    ((((PyASCIIObject*)op)->state.ascii &&             \
-      ((PyASCIIObject*)op)->state.compact) ||          \
-     _PyUnicode_LENSWAP(op) ?                          \
+    (_PyUnicode_LENSWAP(op) ?                          \
      ((PyASCIIObject*)op)->length :                    \
      ((PyASCIIObject*)op)->state.compact ?             \
-     ((PyCompactUnicodeObject*)op)->wstr_length :      \
+     (Py_UNICODE_SIZE == 2 &&                          \
+      ((PyASCIIObject*)op)->state.kind == 4 ?          \
+      _PyUnicode_LegacyWstrLength((PyObject *)(op)) :  \
+      ((PyASCIIObject*)op)->length) :                  \
      _PyUnicode_HAS_WSTR(op) &&                        \
      !((PyASCIIObject*)op)->state.sidedata ?           \
      ((PyASCIIObject*)op)->length :                    \
@@ -574,11 +573,10 @@ enum PyUnicode_Kind {
      assert(PyUnicode_IS_READY(op)),            \
      ((PyASCIIObject *)(op))->state.kind)
 
-/* Return a void pointer to the raw unicode buffer. */
+/* Return a void pointer to the raw unicode buffer.  Python 2: the data of
+   every compact string follow PyASCIIObject (see PyCompactUnicodeObject). */
 #define _PyUnicode_COMPACT_DATA(op)                     \
-    (PyUnicode_IS_ASCII(op) ?                   \
-     ((void*)((PyASCIIObject*)(op) + 1)) :              \
-     ((void*)((PyCompactUnicodeObject*)(op) + 1)))
+    ((void*)((PyASCIIObject*)(op) + 1))
 
 #define _PyUnicode_NONCOMPACT_DATA(op)                  \
     (assert(((PyASCIIObject*)(op))->wstr),              \

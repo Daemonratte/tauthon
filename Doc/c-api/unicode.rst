@@ -77,7 +77,10 @@ compatible. Please keep this in mind when writing extensions or interfaces.
    .. versionchanged:: 2.8
       :c:type:`PyASCIIObject` and :c:type:`PyCompactUnicodeObject` were added;
       :c:type:`PyUnicodeObject` has the size and the members of Python 2.7 at
-      the places of Python 2.7.
+      the places of Python 2.7.  Unlike in CPython,
+      :c:type:`PyCompactUnicodeObject` has only the members of
+      :c:type:`PyASCIIObject`, so that a string takes no more memory than in
+      Python 2.7.
 
 
 .. c:var:: PyTypeObject PyUnicode_Type

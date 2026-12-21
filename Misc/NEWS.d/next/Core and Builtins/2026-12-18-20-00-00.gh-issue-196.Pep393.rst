@@ -1,7 +1,8 @@
 Unicode strings use the flexible string representation of :pep:`393`, taken
 from CPython 3.4: 1, 2 or 4 bytes per character after the widest character
 of the string, so that the characters of most strings take half the memory of
-a UCS2 build of Python 2.7 and a quarter of a UCS4 build.  Every build sees
+a UCS2 build of Python 2.7 and a quarter of a UCS4 build, with a header of
+the size of Python 2.7's.  Every build sees
 all of Unicode: :data:`sys.maxunicode` is
 ``0x10FFFF``, and on builds with a 16-bit ``Py_UNICODE``
 (``--enable-unicode=ucs2``) a character above U+FFFF is one character, not a
