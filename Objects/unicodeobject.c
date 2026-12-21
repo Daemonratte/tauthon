@@ -9993,6 +9993,38 @@ case_operation(PyObject *self,
     return res != NULL ? unicode_finish(res) : NULL;
 }
 
+/* For PyUnicode_Join(): copy the n characters of from, of kind from_kind
+   at from_data, to the string to, of kind to_kind at to_data, at offset.
+   The usual cases are written here instead of in
+   _PyUnicode_FastCopyCharacters(), which reads the kinds and data of both
+   strings again for each copy.  In the mode of the Python 2.7 ABI a string
+   can be stored wider than its characters need (unicode_mixed_widths),
+   and _PyUnicode_FastCopyCharacters() narrows it. */
+Py_LOCAL_INLINE(void)
+unicode_join_copy(PyObject *to, void *to_data, unsigned int to_kind,
+                  Py_ssize_t offset, PyObject *from, void *from_data,
+                  unsigned int from_kind, Py_ssize_t n)
+{
+    if (from_kind == to_kind)
+        Py_MEMCPY((char *)to_data + to_kind * offset, from_data,
+                  to_kind * n);
+    else if (from_kind == PyUnicode_1BYTE_KIND &&
+             to_kind == PyUnicode_2BYTE_KIND)
+        _PyUnicode_CONVERT_BYTES(Py_UCS1, Py_UCS2, from_data,
+                                 (Py_UCS1 *)from_data + n,
+                                 (Py_UCS2 *)to_data + offset);
+    else if (from_kind == PyUnicode_1BYTE_KIND)
+        _PyUnicode_CONVERT_BYTES(Py_UCS1, Py_UCS4, from_data,
+                                 (Py_UCS1 *)from_data + n,
+                                 (Py_UCS4 *)to_data + offset);
+    else if (from_kind < to_kind)
+        _PyUnicode_CONVERT_BYTES(Py_UCS2, Py_UCS4, from_data,
+                                 (Py_UCS2 *)from_data + n,
+                                 (Py_UCS4 *)to_data + offset);
+    else
+        _PyUnicode_FastCopyCharacters(to, offset, from, 0, n);
+}
+
 PyObject *
 PyUnicode_Join(PyObject *separator, PyObject *seq)
 {
@@ -10176,19 +10208,29 @@ PyUnicode_Join(PyObject *separator, PyObject *seq)
                            + kind * PyUnicode_GET_LENGTH(res));
     }
     else {
+        /* Tauthon: the kinds and data of the result and the separator are
+           read once */
+        void *data = PyUnicode_DATA(res);
+        void *sdata = seplen != 0 ? PyUnicode_DATA(sep) : NULL;
+        unsigned int skind = seplen != 0 ? PyUnicode_KIND(sep) : 0;
+
+        kind = PyUnicode_KIND(res);
         for (i = 0, res_offset = 0; i < seqlen; ++i) {
             Py_ssize_t itemlen;
             item = items[i];
 
             /* Copy item, and maybe the separator. */
             if (i && seplen != 0) {
-                _PyUnicode_FastCopyCharacters(res, res_offset, sep, 0, seplen);
+                unicode_join_copy(res, data, kind, res_offset, sep, sdata,
+                                  skind, seplen);
                 res_offset += seplen;
             }
 
             itemlen = PyUnicode_GET_LENGTH(item);
             if (itemlen != 0) {
-                _PyUnicode_FastCopyCharacters(res, res_offset, item, 0, itemlen);
+                unicode_join_copy(res, data, kind, res_offset, item,
+                                  PyUnicode_DATA(item), PyUnicode_KIND(item),
+                                  itemlen);
                 res_offset += itemlen;
             }
         }
