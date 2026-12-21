@@ -9964,7 +9964,9 @@ case_operation(PyObject *self,
         PyErr_SetString(PyExc_OverflowError, "string is too long");
         return NULL;
     }
-    tmp = PyMem_MALLOC(sizeof(Py_UCS4) * length);
+    /* Python 2: PyMem_MALLOC() is the malloc() of the system, pymalloc in
+       CPython 3; the buffer lives only during this call with the GIL held */
+    tmp = PyObject_Malloc(sizeof(Py_UCS4) * length);
     if (tmp == NULL)
         return PyErr_NoMemory();
     newlength = perform(kind, data, length, tmp, &maxchar);
@@ -9989,7 +9991,7 @@ case_operation(PyObject *self,
         break;
     }
   leave:
-    PyMem_FREE(tmp);
+    PyObject_Free(tmp);
     return res != NULL ? unicode_finish(res) : NULL;
 }
 
