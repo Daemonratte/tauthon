@@ -1061,6 +1061,8 @@ class InfNanTest(unittest.TestCase):
         # be predictable.
         self.assertEqual(copysign(1.0, float('nan')), 1.0)
         self.assertEqual(copysign(1.0, float('-nan')), -1.0)
+        self.assertEqual(copysign(1.0, float.fromhex('nan')), 1.0)
+        self.assertEqual(copysign(1.0, float.fromhex('-nan')), -1.0)
 
 
 fromHex = float.fromhex
